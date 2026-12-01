@@ -1,0 +1,74 @@
+name: UniMe notifier
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # check the channel every 10 minutes
+    - cron: "17 6 * * 1"     # weekly keep-alive (Monday 06:17 UTC)
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Test: analyse the last 5 posts and send ALL results"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: notifier
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule != '17 6 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Check channel
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MY_PROFILE: ${{ secrets.MY_PROFILE }}
+          TEST_MODE: ${{ inputs.test }}
+        run: python notifier.py
+      - name: Save state (only if it changed)
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state.json
+            git commit -m "state: update last processed post"
+            git pull --rebase --quiet || true
+            git push
+          fi
+
+  keepalive:
+    # GitHub disables scheduled workflows after 60 days without repo activity.
+    if: github.event.schedule == '17 6 * * 1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep the schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/notifier.yml/enable" || true
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if [ $(( (now - last) / 86400 )) -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            date -u +%Y-%m-%dT%H:%M:%SZ > .keepalive
+            git add .keepalive
+            git commit -m "keep-alive"
+            git push
+          fi

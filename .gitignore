@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+.env
+my_profile.txt

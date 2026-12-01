@@ -1,0 +1,32 @@
+# ============================================================
+#  MY PROFILE  —  edit this file every new academic year
+#  (lines starting with # are ignored)
+# ============================================================
+
+Degree: Data Analysis (English-taught bachelor), University of Messina, Department of Informatics (MIFT)
+Year of study: FIRST year (enrolled in academic year 2026/2027)
+Matricola (student ID): <YOUR_MATRICOLA>
+
+My courses this year:
+- Calculus 1
+- Discrete Mathematics (Italian: Matematica Discreta)
+- Programming
+- Physics 1 (Italian: Fisica 1)
+
+RELEVANT to me:
+- Anything about my courses above: lessons, timetable, room changes, cancelled or moved lessons,
+  homework, course material / links, tests or simulation tests meant for first-year students.
+- Posts tagged [Data Analysis].
+- Anything addressed to "first-year students" / "matricole" / "primo anno" / students enrolled in 2026/2027.
+- Department-wide or university-wide notices: holidays, suspension of teaching activities,
+  events, seminars open to everyone, administrative deadlines that apply to all students.
+- Any post that mentions my matricola <YOUR_MATRICOLA>.
+
+NOT relevant to me:
+- Courses of the 2nd or 3rd year, or of other degrees (e.g. Logica per Informatica, Sistemi operativi,
+  Algorithms and Data Structure, Machine Learning, Basi di dati ...), unless they also concern first-years.
+- Graduation (laurea) deadlines and sessions.
+- Exam sessions only for students of previous years / "fuori corso".
+- Results lists that do not contain my matricola.
+
+When unsure whether a post about one of MY courses concerns me, consider it RELEVANT.
