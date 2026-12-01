@@ -2,7 +2,7 @@ name: UniMe notifier
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # check the channel every 10 minutes
+    - cron: "*/10 * * * *"   # check the channel every 10 minutes (scheduled runs)
     - cron: "17 6 * * 1"     # weekly keep-alive (Monday 06:17 UTC)
   workflow_dispatch:
     inputs:
