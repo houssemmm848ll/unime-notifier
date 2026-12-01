@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent
 STATE_FILE = ROOT / "state.json"
 PROFILE_FILE = ROOT / "my_profile.txt"
 MODEL = "gemini-flash-latest"
+FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-2.5-flash"]  # used if the main model is busy
 MAX_PAGES = 5  # how far back we page if many posts appeared since last run
 UA = {"User-Agent": "Mozilla/5.0 (compatible; unime-notifier/1.0)"}
 
@@ -177,7 +178,7 @@ def analyse(post: dict, profile: str) -> dict | None:
         todo: str
         date_time_place: list[str]
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(api_version="v1beta"))
     prompt = PROMPT.format(
         profile=profile,
         today=datetime.now(timezone.utc).strftime("%A %d %B %Y %H:%M"),
@@ -186,10 +187,11 @@ def analyse(post: dict, profile: str) -> dict | None:
         files=", ".join(post["files"]) or "none",
         text=post["text"] or "(no text, only attachments)",
     )
-    for attempt in range(4):
+    models = [MODEL, MODEL] + FALLBACK_MODELS + [MODEL]
+    for attempt, model in enumerate(models):
         try:
             resp = client.models.generate_content(
-                model=MODEL,
+                model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -200,8 +202,8 @@ def analyse(post: dict, profile: str) -> dict | None:
             data = resp.parsed.model_dump() if resp.parsed else json.loads(resp.text)
             return data
         except Exception as e:  # noqa: BLE001
-            log(f"Gemini error on post {post['id']} (attempt {attempt + 1}): {e}")
-            time.sleep(10 * (attempt + 1))
+            log(f"Gemini error on post {post['id']} with {model} (attempt {attempt + 1}): {e}")
+            time.sleep(5 * (attempt + 1))
     return None
 
 
