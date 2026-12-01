@@ -234,7 +234,7 @@ def build_message(post: dict, v: dict | None, test: bool) -> str:
             parts.append("📅\n" + "\n".join(f"<code>{esc(l)}</code>" for l in dtp))
     if post["files"]:
         names = "\n".join(f"• <code>{esc(f)}</code>" for f in post["files"])
-        parts.append(f"📎 <b>ملفات مرفقة:</b>\n{names}\nافتح المنشور باش تشوف الملف (open the post to check it).")
+        parts.append(f"📎 <b>ملفات مرفقة:</b>\n{names}\nافتح المنشور باش تشوف الملف\nOpen the post to check it.")
     other_links = [l for l in post["links"] if "t.me/" not in l][:5]
     if other_links:
         parts.append("🔗 <b>روابط في المنشور:</b>\n" + "\n".join(esc(l) for l in other_links))
