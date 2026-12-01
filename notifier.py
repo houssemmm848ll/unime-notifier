@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 STATE_FILE = ROOT / "state.json"
 PROFILE_FILE = ROOT / "my_profile.txt"
 MODEL = "gemini-flash-latest"
-FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]  # used if the main model is busy
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"]  # used if the main model is busy
 MAX_PAGES = 5  # how far back we page if many posts appeared since last run
 UA = {"User-Agent": "Mozilla/5.0 (compatible; unime-notifier/1.0)"}
 
@@ -180,7 +180,8 @@ def analyse(post: dict, profile: str) -> dict | None:
         todo: str
         date_time_place: list[str]
 
-    client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(api_version="v1beta"))
+    client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(
+        api_version="v1beta", timeout=60_000, retry_options=types.HttpRetryOptions(attempts=1)))
     prompt = PROMPT.format(
         profile=profile,
         today=datetime.now(timezone.utc).strftime("%A %d %B %Y %H:%M"),
@@ -189,7 +190,7 @@ def analyse(post: dict, profile: str) -> dict | None:
         files=", ".join(post["files"]) or "none",
         text=post["text"] or "(no text, only attachments)",
     )
-    models = [MODEL, MODEL] + FALLBACK_MODELS + [MODEL]
+    models = [MODEL] + FALLBACK_MODELS + [MODEL]
     for attempt, model in enumerate(models):
         try:
             resp = client.models.generate_content(
