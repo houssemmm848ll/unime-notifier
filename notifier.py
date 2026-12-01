@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 STATE_FILE = ROOT / "state.json"
 PROFILE_FILE = ROOT / "my_profile.txt"
 MODEL = "gemini-flash-latest"
-FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-2.5-flash"]  # used if the main model is busy
+FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]  # used if the main model is busy
 MAX_PAGES = 5  # how far back we page if many posts appeared since last run
 UA = {"User-Agent": "Mozilla/5.0 (compatible; unime-notifier/1.0)"}
 
@@ -115,12 +115,14 @@ def load_state() -> dict | None:
     return None
 
 
-def save_state(last_id: int) -> None:
-    old = load_state()
-    if old and old.get("last_id") == last_id:
+def save_state(last_id: int, gemini_fails: int = 0) -> None:
+    new = {"last_id": last_id}
+    if gemini_fails:
+        new["gemini_fails"] = gemini_fails  # retries already used for the next post
+    if load_state() == new:
         return  # unchanged -> no commit
-    STATE_FILE.write_text(json.dumps({"last_id": last_id}, indent=2) + "\n", encoding="utf-8")
-    log(f"state: last_id = {last_id}")
+    STATE_FILE.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
+    log(f"state: {new}")
 
 
 # --------------------------------------------------------------------------- gemini
@@ -274,15 +276,21 @@ def matricola(profile: str) -> str | None:
     return m.group(1) if m else None
 
 
-def handle(post: dict, profile: str, test: bool) -> bool:
+GEMINI_MAX_RUNS = 3  # if Gemini is down, retry in the next checks before sending the raw text
+
+
+def handle(post: dict, profile: str, test: bool, allow_raw: bool = True) -> str:
+    """Returns 'done', 'retry' (Gemini failed, try again later) or 'fail' (Telegram failed)."""
     v = analyse(post, profile)
+    if v is None and not allow_raw:
+        return "retry"
     mat = matricola(profile)
     if v is not None and mat and mat in post["text"]:
         v["relevant"] = True
     log(f"post {post['id']}: verdict = {v}")
     if v is not None and not v.get("relevant") and not test:
-        return True  # not for me -> nothing to send
-    return send(build_message(post, v, test))
+        return "done"  # not for me -> nothing to send
+    return "done" if send(build_message(post, v, test)) else "fail"
 
 
 def main() -> int:
@@ -314,19 +322,24 @@ def main() -> int:
         return 0
 
     last_id = int(state["last_id"])
+    fails = int(state.get("gemini_fails", 0))
     new = [p for p in fetch_posts(after_id=last_id) if p["id"] > last_id]
     log(f"last_id={last_id}, new posts: {[p['id'] for p in new]}")
     done = last_id
     for i, p in enumerate(new):
         if i:
             time.sleep(6)
-        if not handle(p, profile, test=False):
-            log(f"Could not deliver post {p['id']}; will retry next run.")
+        r = handle(p, profile, test=False, allow_raw=fails + 1 >= GEMINI_MAX_RUNS)
+        if r == "retry":
+            fails += 1
+            log(f"Gemini unavailable for post {p['id']} ({fails}/{GEMINI_MAX_RUNS}); retrying next check.")
             break
-        done = p["id"]
-    save_state(done)
+        if r == "fail":
+            log(f"Could not deliver post {p['id']}; will retry next check.")
+            break
+        done, fails = p["id"], 0
+    save_state(done, fails)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())
