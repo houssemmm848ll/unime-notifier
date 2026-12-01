@@ -16,37 +16,43 @@ permissions:
   actions: write
 
 concurrency:
-  group: notifier
+  # test runs get their own group so they never replace the queued next run
+  group: ${{ inputs.test && 'notifier-test' || 'notifier' }}
   cancel-in-progress: false
 
 jobs:
   check:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule != '17 6 * * 1'
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 320
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
+      - name: Queue the next run now (it waits until this one ends, so a crash can't break the chain)
+        if: ${{ !inputs.test }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run check.yml -R "${{ github.repository }}"
       - run: pip install -r requirements.txt
-      - name: Check channel every 10 minutes (about 5.5 hours)
+      - name: Check channel every 10 minutes (about 5 hours)
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MY_PROFILE: ${{ secrets.MY_PROFILE }}
           TEST_MODE: ${{ inputs.test }}
-          # test run = one check only; normal run = loop for 5.5 h, then the next run takes over
-          LOOP_SECONDS: ${{ inputs.test && '0' || '19800' }}
+          # test run = one check only; normal run = loop for 5 h, then the next run takes over
+          LOOP_SECONDS: ${{ inputs.test && '0' || '18000' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           end=$(( $(date +%s) + LOOP_SECONDS ))
           while :; do
             echo "=== check at $(date -u +%H:%M) UTC ==="
-            python notifier.py || echo "check failed, will retry in 10 minutes"
+            timeout 300 python notifier.py || echo "check failed or took too long, will retry in 10 minutes"
             if [ -n "$(git status --porcelain state.json)" ]; then
               git add state.json
               git commit -qm "state: update last processed post"
@@ -56,12 +62,6 @@ jobs:
             [ "$(date +%s)" -ge "$end" ] && break
             sleep 600
           done
-      - name: Start the next run (keeps the notifier going 24/7)
-        if: ${{ !inputs.test && !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run check.yml -R "${{ github.repository }}"
-
   keepalive:
     # GitHub disables scheduled workflows after 60 days without repo activity.
     if: github.event.schedule == '17 6 * * 1'
