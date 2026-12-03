@@ -430,6 +430,12 @@ def main() -> int:
     profile = load_profile()
     state = load_state()
 
+    if "--commands" in sys.argv:  # quick check of /start /stop /users only (runs every 30 s)
+        if state and "last_id" in state:
+            process_commands(state)
+            save_state(state)
+        return 0
+
     if TEST_MODE:
         posts = fetch_posts()[-5:]
         log(f"TEST MODE: analysing {len(posts)} posts: {[p['id'] for p in posts]}")

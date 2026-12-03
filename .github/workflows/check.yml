@@ -49,18 +49,27 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          save() {  # commit state / subscribers only when they changed
+            if [ -n "$(git status --porcelain state.json subscribers.enc)" ]; then
+              git add state.json subscribers.enc 2>/dev/null || git add state.json
+              git commit -qm "state: update"
+              git pull --rebase --quiet || true
+              git push --quiet || echo "push failed"
+            fi
+          }
           end=$(( $(date +%s) + LOOP_SECONDS ))
           while :; do
             echo "=== check at $(date -u +%H:%M) UTC ==="
             timeout 300 python notifier.py || echo "check failed or took too long, will retry in 10 minutes"
-            if [ -n "$(git status --porcelain state.json subscribers.enc)" ]; then
-              git add state.json subscribers.enc 2>/dev/null || git add state.json
-              git commit -qm "state: update last processed post"
-              git pull --rebase --quiet || true
-              git push --quiet || echo "push failed"
-            fi
+            save
             [ "$(date +%s)" -ge "$end" ] && break
-            sleep 600
+            # between channel checks, answer bot commands (/start /stop /users) every 30 seconds
+            for _ in $(seq 1 19); do
+              sleep 30
+              timeout 60 python notifier.py --commands || true
+              save
+            done
+            sleep 25
           done
   keepalive:
     # GitHub disables scheduled workflows after 60 days without repo activity.
