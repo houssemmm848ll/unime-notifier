@@ -315,9 +315,22 @@ WELCOME = ("👋 <b>مرحبا!</b> من الآن يوصلوك أخبار <b>Dat
            "من قناة القسم (Calculus 1, Discrete Mathematics, Programming, Physics 1، "
            "وكل الإعلانات العامة)، مشروحة بالعربية.\n\n"
            "Welcome! You will now receive the 1st-year Data Analysis news from the UniMe Informatica channel.\n\n"
-           "باش توقف: /stop")
+           "باش توقف: /stop\n\n"
+           "ℹ️ صاحب البوت يشوف غير اسمك واليوزرنيم تاعك في Telegram.\n"
+           "The bot owner can see only your Telegram name and username.")
 BYE = "تم ✅ ما يوصلوكش أخبار من بعد. باش ترجع: /start\nUnsubscribed. Send /start to come back."
 HELP = "هذا البوت يبعث أخبار Data Analysis — السنة الأولى.\n/start  اشتراك\n/stop  إلغاء الاشتراك"
+
+
+def who(cid: int) -> str:
+    """Name + @username of a subscriber, as Telegram shows it to the bot."""
+    try:
+        c = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getChat",
+                         params={"chat_id": cid}, timeout=20).json().get("result", {})
+    except (requests.RequestException, ValueError):
+        c = {}
+    name = " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x) or "(بلا اسم)"
+    return esc(name) + (f" — @{esc(c['username'])}" if c.get("username") else "")
 
 
 def process_commands(state: dict) -> None:
@@ -352,7 +365,7 @@ def process_commands(state: dict) -> None:
             elif cid not in subs:
                 subs.append(cid)
                 send(WELCOME, cid)
-                send(f"👤 مشترك جديد في البوت. العدد الآن: <b>{len(subs) + 1}</b> (معاك أنت)")
+                send(f"👤 مشترك جديد: {who(cid)}\nالعدد الآن: <b>{len(subs) + 1}</b> (معاك أنت)")
             else:
                 send("راك مشترك من قبل ✅", cid)
         elif text.startswith("/stop"):
@@ -360,7 +373,9 @@ def process_commands(state: dict) -> None:
                 subs.remove(cid)
             send(BYE, cid)
         elif text.startswith(("/users", "/count")) and is_owner:
-            send(f"👥 عدد المستخدمين: <b>{len(subs) + 1}</b>\n({len(subs)} مشتركين + أنت)")
+            names = "\n".join(f"{i}. {who(c)}" for i, c in enumerate(subs, 1))
+            send(f"👥 عدد المستخدمين: <b>{len(subs) + 1}</b>\n({len(subs)} مشتركين + أنت)"
+                 + (f"\n\n{names}" if names else ""))
         elif not is_owner:
             send(HELP, cid)
     save_subs(subs)
