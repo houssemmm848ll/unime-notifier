@@ -1,7 +1,12 @@
 """UniMe Informatica Telegram-channel notifier.
 
 Reads the public web preview https://t.me/s/InformaticaUnime, asks Gemini whether
-each NEW post concerns me, and sends a simple-Arabic summary to my Telegram bot.
+each NEW post concerns first-year Data Analysis students, and sends a simple-Arabic
+summary through the Telegram bot:
+  - to me (CHAT_ID) and to every student who pressed Start on the bot (subscribers);
+  - posts that mention MY matricola go to me only.
+Bot commands: /start (subscribe), /stop (unsubscribe), /users (owner only: count).
+The subscriber list is stored encrypted (subscribers.enc) because the repo is public.
 
 Env vars: BOT_TOKEN, CHAT_ID, GEMINI_API_KEY, MY_PROFILE, TEST_MODE ("true" = analyse last 5 posts).
 """
@@ -16,14 +21,19 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import base64
+import hashlib
+
 import requests
 from bs4 import BeautifulSoup
+from cryptography.fernet import Fernet, InvalidToken
 
 CHANNEL = "InformaticaUnime"
 PREVIEW_URL = f"https://t.me/s/{CHANNEL}"
 ROOT = Path(__file__).resolve().parent
 STATE_FILE = ROOT / "state.json"
 PROFILE_FILE = ROOT / "my_profile.txt"
+SUBS_FILE = ROOT / "subscribers.enc"
 MODEL = "gemini-flash-latest"
 FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"]  # used if the main model is busy
 MAX_PAGES = 5  # how far back we page if many posts appeared since last run
@@ -115,14 +125,35 @@ def load_state() -> dict | None:
     return None
 
 
-def save_state(last_id: int, gemini_fails: int = 0) -> None:
-    new = {"last_id": last_id}
-    if gemini_fails:
-        new["gemini_fails"] = gemini_fails  # retries already used for the next post
+def save_state(new: dict) -> None:
+    new = {k: v for k, v in new.items() if v}  # drop zero / empty values
     if load_state() == new:
         return  # unchanged -> no commit
     STATE_FILE.write_text(json.dumps(new, indent=2) + "\n", encoding="utf-8")
     log(f"state: {new}")
+
+
+# --------------------------------------------------------------------------- subscribers
+def _fernet() -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(("subs:" + BOT_TOKEN).encode()).digest()))
+
+
+def load_subs() -> list[int]:
+    if not SUBS_FILE.exists():
+        return []
+    try:
+        return json.loads(_fernet().decrypt(SUBS_FILE.read_bytes()))
+    except (InvalidToken, ValueError) as e:
+        log(f"WARNING: cannot read subscribers file: {e}")
+        return []
+
+
+def save_subs(subs: list[int]) -> None:
+    subs = sorted(set(subs))
+    if subs == load_subs() and SUBS_FILE.exists():
+        return
+    SUBS_FILE.write_bytes(_fernet().encrypt(json.dumps(subs).encode()))
+    log(f"subscribers: {len(subs)}")
 
 
 # --------------------------------------------------------------------------- gemini
@@ -133,8 +164,15 @@ def load_profile() -> str:
     return "\n".join(l for l in lines if not l.lstrip().startswith("#")).strip()
 
 
-PROMPT = """You help an Algerian first-year university student in Italy follow the official
-Telegram channel of his department. Decide if the post below concerns him, and explain it.
+def public_profile(profile: str) -> str:
+    """Profile sent to Gemini: no matricola, so decisions are the same for every first-year student."""
+    return "\n".join(l for l in profile.splitlines() if "matricola" not in l.lower()
+                     and not re.search(r"\d{6}", l))
+
+
+PROMPT = """You help first-year Data Analysis students (many of them Algerian) in Italy follow the official
+Telegram channel of their department. Decide if the post below concerns a first-year student
+with the profile below, and explain it.
 
 === STUDENT PROFILE ===
 {profile}
@@ -151,7 +189,6 @@ Attached files (cannot be opened without logging into Telegram): {files}
 === OUTPUT RULES ===
 Return JSON only, with these fields:
 - relevant: true if the post concerns this student according to the profile, else false.
-  If the post mentions his matricola, it is ALWAYS relevant.
 - title: very short title in simple Arabic (max ~8 words). Keep course names in English.
 - explanation: 1-3 short sentences in SIMPLE Arabic that an Algerian student understands easily
   (clear Modern Standard Arabic, common Algerian words are welcome). Say what is happening.
@@ -248,9 +285,10 @@ def build_message(post: dict, v: dict | None, test: bool) -> str:
     return msg[:4000]
 
 
-def send(text: str) -> bool:
+def send(text: str, chat_id: str | int | None = None) -> bool | None:
+    """True = sent, False = failed (retry later), None = user blocked the bot / chat gone."""
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    payload = {"chat_id": CHAT_ID, "text": text, "parse_mode": "HTML",
+    payload = {"chat_id": chat_id or CHAT_ID, "text": text, "parse_mode": "HTML",
                "link_preview_options": {"is_disabled": True}}
     for attempt in range(3):
         try:
@@ -258,6 +296,8 @@ def send(text: str) -> bool:
             if r.ok:
                 return True
             log(f"Telegram error {r.status_code}: {r.text[:300]}")
+            if r.status_code == 403 or "chat not found" in r.text.lower():
+                return None
             if r.status_code == 400 and "parse" in r.text.lower():
                 payload.pop("parse_mode", None)  # fall back to plain text
                 payload["text"] = re.sub(r"<[^>]+>", "", text)
@@ -271,6 +311,72 @@ def send(text: str) -> bool:
     return False
 
 
+WELCOME = ("👋 <b>مرحبا!</b> من الآن يوصلوك أخبار <b>Data Analysis — السنة الأولى</b> "
+           "من قناة القسم (Calculus 1, Discrete Mathematics, Programming, Physics 1، "
+           "وكل الإعلانات العامة)، مشروحة بالعربية.\n\n"
+           "Welcome! You will now receive the 1st-year Data Analysis news from the UniMe Informatica channel.\n\n"
+           "باش توقف: /stop")
+BYE = "تم ✅ ما يوصلوكش أخبار من بعد. باش ترجع: /start\nUnsubscribed. Send /start to come back."
+HELP = "هذا البوت يبعث أخبار Data Analysis — السنة الأولى.\n/start  اشتراك\n/stop  إلغاء الاشتراك"
+
+
+def process_commands(state: dict) -> None:
+    """Read messages sent to the bot (getUpdates) and handle /start, /stop, /users."""
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates",
+                         params={"offset": state.get("update_offset", 0), "timeout": 0,
+                                 "allowed_updates": json.dumps(["message", "my_chat_member"])},
+                         timeout=30)
+        updates = r.json().get("result", []) if r.ok else []
+    except (requests.RequestException, ValueError) as e:
+        log(f"getUpdates failed: {e}")
+        return
+    if not updates:
+        return
+    subs = load_subs()
+    owner = str(CHAT_ID)
+    for u in updates:
+        state["update_offset"] = u["update_id"] + 1
+        cm = u.get("my_chat_member")
+        if cm and cm["new_chat_member"]["status"] in ("kicked", "left"):
+            subs = [c for c in subs if c != cm["chat"]["id"]]
+            continue
+        msg = u.get("message")
+        if not msg or msg["chat"].get("type") != "private":
+            continue
+        cid, text = msg["chat"]["id"], (msg.get("text") or "").strip().lower()
+        is_owner = str(cid) == owner
+        if text.startswith("/start"):
+            if is_owner:
+                send("أنت صاحب البوت، الأخبار توصلك دايماً ✅")
+            elif cid not in subs:
+                subs.append(cid)
+                send(WELCOME, cid)
+                send(f"👤 مشترك جديد في البوت. العدد الآن: <b>{len(subs) + 1}</b> (معاك أنت)")
+            else:
+                send("راك مشترك من قبل ✅", cid)
+        elif text.startswith("/stop"):
+            if cid in subs:
+                subs.remove(cid)
+            send(BYE, cid)
+        elif text.startswith(("/users", "/count")) and is_owner:
+            send(f"👥 عدد المستخدمين: <b>{len(subs) + 1}</b>\n({len(subs)} مشتركين + أنت)")
+        elif not is_owner:
+            send(HELP, cid)
+    save_subs(subs)
+
+
+def broadcast(text: str, subs: list[int]) -> list[int]:
+    """Send to every subscriber; returns the list without users who blocked the bot."""
+    keep = []
+    for cid in subs:
+        res = send(text, cid)
+        if res is not None:
+            keep.append(cid)
+        time.sleep(0.1)
+    return keep
+
+
 # --------------------------------------------------------------------------- main
 def matricola(profile: str) -> str | None:
     m = re.search(r"matricola[^\n\d]*(\d{4,8})", profile, re.I)
@@ -282,16 +388,24 @@ GEMINI_MAX_RUNS = 3  # if Gemini is down, retry in the next checks before sendin
 
 def handle(post: dict, profile: str, test: bool, allow_raw: bool = True) -> str:
     """Returns 'done', 'retry' (Gemini failed, try again later) or 'fail' (Telegram failed)."""
-    v = analyse(post, profile)
+    v = analyse(post, public_profile(profile))
     if v is None and not allow_raw:
         return "retry"
     mat = matricola(profile)
-    if v is not None and mat and mat in post["text"]:
+    personal = bool(mat and mat in post["text"])  # mentions MY matricola -> only for me
+    if v is not None and personal:
         v["relevant"] = True
-    log(f"post {post['id']}: verdict = {v}")
+    log(f"post {post['id']}: personal={personal} verdict = {v}")
     if v is not None and not v.get("relevant") and not test:
-        return "done"  # not for me -> nothing to send
-    return "done" if send(build_message(post, v, test)) else "fail"
+        return "done"  # not for first-years -> nothing to send
+    msg = build_message(post, v, test)
+    if not send(("👤 <b>فيه الماتريكولا تاعك!</b>\n\n" + msg) if personal else msg):
+        return "fail"
+    if not test and not personal:
+        subs = load_subs()
+        if subs:
+            save_subs(broadcast(msg, subs))
+    return "done"
 
 
 def main() -> int:
@@ -310,7 +424,7 @@ def main() -> int:
                 time.sleep(6)  # stay under Gemini free-tier rate limit
             handle(p, profile, test=True)
         if state is None and posts:
-            save_state(posts[-1]["id"])
+            save_state({"last_id": posts[-1]["id"]})
         return 0
 
     if state is None or "last_id" not in state:
@@ -318,10 +432,12 @@ def main() -> int:
         if not posts:
             log("No posts found on first run.")
             return 1
-        save_state(posts[-1]["id"])
+        save_state({"last_id": posts[-1]["id"]})
         log("First run: saved latest post id, nothing sent.")
         return 0
 
+    process_commands(state)
+    save_state(state)
     last_id = int(state["last_id"])
     fails = int(state.get("gemini_fails", 0))
     new = [p for p in fetch_posts(after_id=last_id) if p["id"] > last_id]
@@ -339,7 +455,8 @@ def main() -> int:
             log(f"Could not deliver post {p['id']}; will retry next check.")
             break
         done, fails = p["id"], 0
-    save_state(done, fails)
+    state.update(last_id=done, gemini_fails=fails)
+    save_state(state)
     return 0
 
 if __name__ == "__main__":

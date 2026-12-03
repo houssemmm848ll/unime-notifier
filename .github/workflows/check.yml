@@ -53,8 +53,8 @@ jobs:
           while :; do
             echo "=== check at $(date -u +%H:%M) UTC ==="
             timeout 300 python notifier.py || echo "check failed or took too long, will retry in 10 minutes"
-            if [ -n "$(git status --porcelain state.json)" ]; then
-              git add state.json
+            if [ -n "$(git status --porcelain state.json subscribers.enc)" ]; then
+              git add state.json subscribers.enc 2>/dev/null || git add state.json
               git commit -qm "state: update last processed post"
               git pull --rebase --quiet || true
               git push --quiet || echo "push failed"
